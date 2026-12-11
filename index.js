@@ -1,14 +1,20 @@
-const express = require('express');     // เรียกใช้งาน Express framework
-const mysql = require('mysql2/promise'); // เรียกใช้งาน MySQL แบบ Promise
+const express = require('express');
+const mysql = require('mysql2/promise');
 const cors = require('cors');
-const app = express();                  // สร้างแอปพลิเคชัน Express
 
-const port = 8000;                      // กำหนดพอร์ตที่เซิร์ฟเวอร์จะรัน
+const app = express();
+const port = process.env.PORT || 8000; // used only when running locally
 
-app.use(express.json());                // สำหรับรับข้อมูล JSON
-app.use(cors());                       // เปิดใช้งาน CORS
+app.use(express.json());
+app.use(cors());
+
+// NOTE (Vercel): HTML files and user.js must live in the /public folder.
+// Vercel serves /public from its CDN, so express.static is not needed.
+app.get('/', (req, res) => res.redirect('/main.html'));
 
 let conn = null;
+
+/* ------------------------------ helpers ------------------------------ */
 
 const normalizeCategory = (value) => {
     const text = String(value ?? '').trim();
@@ -27,30 +33,6 @@ const toMenuRecord = (item, fallbackId) => ({
     category: normalizeCategory(item?.category)
 });
 
-const getMenusFromStore = async () => {
-    if (!conn) {
-        throw new Error('Database connection is not available');
-    }
-
-    const [rows] = await conn.query('SELECT * FROM menus ORDER BY id');
-    return rows.map(row => toMenuRecord({ ...row }, row.id));
-};
-
-const ensureMenusTable = async () => {
-    if (!conn) {
-        throw new Error('Database connection is not available');
-    }
-
-    await conn.query(`
-        CREATE TABLE IF NOT EXISTS menus (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            name VARCHAR(255) NOT NULL,
-            price DECIMAL(10,2) NOT NULL DEFAULT 0,
-            category VARCHAR(100) NOT NULL
-        )
-    `);
-};
-
 const getBangkokDate = () => {
     const now = new Date();
     const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
@@ -65,11 +47,39 @@ const getTodayQueueKey = () => {
     return `${year}-${month}-${day}`;
 };
 
-const ensureOrdersTable = async () => {
+const requireConn = () => {
     if (!conn) {
         throw new Error('Database connection is not available');
     }
+};
 
+/* --------------------------- table creation --------------------------- */
+
+const ensureUsersTable = async () => {
+    requireConn();
+    await conn.query(`
+        CREATE TABLE IF NOT EXISTS users (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            username VARCHAR(100) NOT NULL UNIQUE,
+            password VARCHAR(255) NOT NULL
+        )
+    `);
+};
+
+const ensureMenusTable = async () => {
+    requireConn();
+    await conn.query(`
+        CREATE TABLE IF NOT EXISTS menus (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            price DECIMAL(10,2) NOT NULL DEFAULT 0,
+            category VARCHAR(100) NOT NULL
+        )
+    `);
+};
+
+const ensureOrdersTable = async () => {
+    requireConn();
     await conn.query(`
         CREATE TABLE IF NOT EXISTS orders (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -82,16 +92,10 @@ const ensureOrdersTable = async () => {
             updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         )
     `);
-
-    const [columns] = await conn.query('SHOW COLUMNS FROM orders');
-    const existing = new Set(columns.map(column => column.Field));
 };
 
 const ensureQueueTable = async () => {
-    if (!conn) {
-        throw new Error('Database connection is not available');
-    }
-
+    requireConn();
     await conn.query(`
         CREATE TABLE IF NOT EXISTS queue (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -107,10 +111,7 @@ const ensureQueueTable = async () => {
 };
 
 const ensureQueueConfigTable = async () => {
-    if (!conn) {
-        throw new Error('Database connection is not available');
-    }
-
+    requireConn();
     await conn.query(`
         CREATE TABLE IF NOT EXISTS queue_config (
             id INT PRIMARY KEY,
@@ -127,10 +128,7 @@ const ensureQueueConfigTable = async () => {
 };
 
 const ensureDailyQueueState = async () => {
-    if (!conn) {
-        throw new Error('Database connection is not available');
-    }
-
+    requireConn();
     const today = getTodayQueueKey();
     const [config] = await conn.query('SELECT day_key FROM queue_config WHERE id = 1');
 
@@ -140,10 +138,10 @@ const ensureDailyQueueState = async () => {
     }
 };
 
+/* ----------------------------- queue logic ----------------------------- */
+
 const assignQueueNumber = async (orderId, status) => {
-    if (!conn) {
-        throw new Error('Database connection is not available');
-    }
+    requireConn();
 
     const normalizedStatus = String(status || 'Awaiting Payment').trim();
     const today = getTodayQueueKey();
@@ -173,31 +171,74 @@ const assignQueueNumber = async (orderId, status) => {
     return { queueNumber: nextQueueNumber, dayKey: today };
 };
 
-const initMySQL = async () => {
-    conn = await mysql.createConnection({    // สร้างการเชื่อมต่อฐานข้อมูล
-        host: 'localhost',                  // ชื่อโฮสต์ฐานข้อมูล            
-        user: 'root',                     // ชื่อผู้ใช้ฐานข้อมูล
-        password: 'root',                 // รหัสผ่านฐานข้อมูล    
-        database: 'mydb',                  // ชื่อฐานข้อมูล
-        port:3307
-    });
-    console.log('MySQL Connected');        // แสดงข้อความยืนยันการเชื่อมต่อฐานข้อมูล
-}
+/* ----------------------------- database ----------------------------- */
 
-app.get('/users', async (req, res) => {       // เส้นทางสำหรับดึงข้อมูลผู้ใช้ทั้งหมด
-    try{
-        const results = await conn.query('SELECT * FROM users')   // คำสั่ง SQL เพื่อดึงข้อมูลผู้ใช้ทั้งหมด.
-        res.json(results[0]);    // ส่งผลลัพธ์ในรูปแบบ JSON
+const initMySQL = async () => {
+    // Set these as environment variables (Vercel > Project > Settings > Environment Variables).
+    // Defaults match your local setup.
+    conn = mysql.createPool({
+        host: process.env.DB_HOST || 'localhost',
+        user: process.env.DB_USER || 'root',
+        password: process.env.DB_PASSWORD || 'root',
+        database: process.env.DB_NAME || 'mydb',
+        port: Number(process.env.DB_PORT || 3307),
+        ssl: process.env.DB_SSL === 'true'
+            ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
+            : undefined,
+        waitForConnections: true,
+        connectionLimit: 5,
+        enableKeepAlive: true
+    });
+
+    await conn.query('SELECT 1'); // fail early if the DB is unreachable
+    console.log('MySQL Connected');
+};
+
+// Serverless has no startup step, so connect and create tables on the first request.
+let ready = null;
+const init = async () => {
+    await initMySQL();
+    await ensureUsersTable();
+    await ensureOrdersTable();
+    await ensureQueueTable();
+    await ensureQueueConfigTable();
+    await ensureDailyQueueState();
+    await ensureMenusTable();
+};
+
+app.use(async (req, res, next) => {
+    try {
+        ready = ready || init();
+        await ready;
+        next();
     } catch (error) {
-        console.error('Error fetching users:', error);  // แสดงข้อผิดพลาดในคอนโซล
-        res.status(500).json({    // ส่งการตอบกลับข้อผิดพลาด
+        ready = null; // allow a retry on the next request
+        console.error('Init failed:', error);
+        res.status(500).json({
+            message: 'Database not ready',
+            errorMessage: error.message
+        });
+    }
+});
+
+/* ------------------------------- users ------------------------------- */
+
+// No passwords are returned here
+app.get('/users', async (req, res) => {
+    try {
+        const [rows] = await conn.query('SELECT id, username FROM users');
+        res.json(rows);
+    } catch (error) {
+        console.error('Error fetching users:', error);
+        res.status(500).json({
             message: 'Something went wrong',
             errorMessage: error.message
-        })
+        });
     }
-})
+});
 
-app.post('/users', async (req, res) => {      // เส้นทางสำหรับเข้าสู่ระบบแอดมิน
+// Admin login
+app.post('/users', async (req, res) => {
     try {
         const { username, password } = req.body || {};
 
@@ -236,42 +277,52 @@ app.post('/users', async (req, res) => {      // เส้นทางสำห�
 
 app.get('/users/:id', async (req, res) => {
     try {
-        let id = req.params.id;
-        const results = await conn.query('SELECT * FROM users WHERE id = ?', id);
-        if (results[0].length > 0) {  // เพราะผลจากการ query ถ้ามีข้อมูลจะให้ผลเป็นความยาวของอาเรย์มากกว่า 0
-            res.json(results[0][0]);  // ส่งข้อมูลผู้ใช้ที่พบกลับไป ข้อมูลที่อยู่ใน array [0] คือผลลัพธ์ทั้งหมด  และ [0] ตัวที่สองคือข้อมูลผู้ใช้ตัวแรกที่พบ
+        const [rows] = await conn.query('SELECT id, username FROM users WHERE id = ?', [req.params.id]);
+        if (rows.length > 0) {
+            res.json(rows[0]);
         } else {
-            //res.status(404).json({
-            //    message: 'User not found'
-            //})
-            throw new Error('User not found');  // ลองโยนข้อผิดพลาดขึ้นมาแทน (ก่อนหน้านี้ที่ไม่ error เพราะมันเจอ array ที่มีค่าเป็นค่าว่าง)
+            res.status(404).json({ message: 'User not found' });
         }
     } catch (error) {
-        console.log('errorMessage', error.message);
+        console.error('Error fetching user:', error.message);
         res.status(500).json({
             message: 'Something went wrong',
             errorMessage: error.message
-        })
+        });
     }
-})
+});
 
-app.put('/users/:id', async (req, res) => {      // เส้นทางสำหรับเพิ่มผู้ใช้ใหม่
+app.put('/users/:id', async (req, res) => {
     try {
-        let id = req.params.id;
-        let updateUser = req.body;
-        const results = await conn.query(
-            'UPDATE users SET ? WHERE id = ?', [updateUser, id]);
+        const results = await conn.query('UPDATE users SET ? WHERE id = ?', [req.body, req.params.id]);
         res.json({
             message: 'update ok',
             data: results[0]
         });
     } catch (error) {
-        res.status(500).json({    // ส่งการตอบกลับข้อผิดพลาด
+        res.status(500).json({
             message: 'Something went wrong',
             errorMessage: error.message
-        })
+        });
     }
-})
+});
+
+app.delete('/users/:id', async (req, res) => {
+    try {
+        const results = await conn.query('DELETE FROM users WHERE id = ?', [req.params.id]);
+        res.json({
+            message: 'delete ok',
+            data: results[0]
+        });
+    } catch (error) {
+        res.status(500).json({
+            message: 'Something went wrong',
+            errorMessage: error.message
+        });
+    }
+});
+
+/* ------------------------------- orders ------------------------------- */
 
 app.get('/orders', async (req, res) => {
     try {
@@ -293,6 +344,7 @@ app.get('/orders', async (req, res) => {
 
 app.get('/queue', async (req, res) => {
     try {
+        await ensureDailyQueueState();
         const today = getTodayQueueKey();
         const [rows] = await conn.query(
             `SELECT q.*, o.customerName, o.phone, o.totalPrice, o.status AS orderStatus
@@ -324,7 +376,7 @@ app.post('/orders', async (req, res) => {
             status
         };
 
-            const results = await conn.query('INSERT INTO orders SET ?', insertData);
+        const results = await conn.query('INSERT INTO orders SET ?', insertData);
         const orderId = results[0].insertId;
         const queueInfo = await assignQueueNumber(orderId, status);
 
@@ -346,10 +398,9 @@ app.post('/orders', async (req, res) => {
 
 app.get('/orders/:id', async (req, res) => {
     try {
-        const id = req.params.id;
-        const results = await conn.query('SELECT * FROM orders WHERE id = ?', id);
-        if (results[0].length > 0) {
-            res.json(results[0][0]);
+        const [rows] = await conn.query('SELECT * FROM orders WHERE id = ?', [req.params.id]);
+        if (rows.length > 0) {
+            res.json(rows[0]);
         } else {
             res.status(404).json({ message: 'Order not found' });
         }
@@ -397,7 +448,8 @@ app.put('/orders/:id', async (req, res) => {
 app.delete('/orders/:id', async (req, res) => {
     try {
         const id = req.params.id;
-        const results = await conn.query('DELETE FROM orders WHERE id = ?', id);
+        await conn.query('DELETE FROM queue WHERE order_id = ?', [id]);
+        const results = await conn.query('DELETE FROM orders WHERE id = ?', [id]);
         res.json({
             message: 'order deleted',
             data: results[0]
@@ -411,31 +463,11 @@ app.delete('/orders/:id', async (req, res) => {
     }
 });
 
-app.delete('/users/:id', async (req, res) => {      // เส้นทางสำหรับเพิ่มผู้ใช้ใหม่
-    try {
-        let id = req.params.id;
-        const results = await conn.query('DELETE FROM users WHERE id = ?', id);
-        res.json({
-            message: 'delete ok',
-            data: results[0]
-        });
-    } catch (error) {
-        res.status(500).json({    // ส่งการตอบกลับข้อผิดพลาด
-            message: 'Something went wrong',
-            errorMessage: error.message
-        })
-    }
-    
-})
+/* ------------------------------- menus ------------------------------- */
 
 app.get(['/menus', '/api/menus'], async (req, res) => {
     try {
-        const category = req.query.category;
-        const normalizedCategory = normalizeCategory(category);
-
-        if (!conn) {
-            throw new Error('Database connection is not available');
-        }
+        const normalizedCategory = normalizeCategory(req.query.category);
 
         let query = 'SELECT * FROM menus';
         const params = [];
@@ -447,8 +479,7 @@ app.get(['/menus', '/api/menus'], async (req, res) => {
 
         query += ' ORDER BY id';
         const [rows] = await conn.query(query, params);
-        const menus = rows.map(row => toMenuRecord({ ...row }, row.id));
-        res.json(menus);
+        res.json(rows.map(row => toMenuRecord({ ...row }, row.id)));
     } catch (error) {
         console.error('Error fetching menus:', error);
         res.status(500).json({
@@ -469,7 +500,10 @@ app.post(['/menus', '/api/menus'], async (req, res) => {
             return res.status(400).json({ message: 'Name and category are required' });
         }
 
-        const [result] = await conn.query('INSERT INTO menus (name, price, category) VALUES (?, ?, ?)', [name, price, category]);
+        const [result] = await conn.query(
+            'INSERT INTO menus (name, price, category) VALUES (?, ?, ?)',
+            [name, price, category]
+        );
         const [rows] = await conn.query('SELECT * FROM menus WHERE id = ?', [result.insertId]);
         res.json(toMenuRecord(rows[0], result.insertId));
     } catch (error) {
@@ -493,7 +527,10 @@ app.put(['/menus/:id', '/api/menus/:id'], async (req, res) => {
             return res.status(400).json({ message: 'Name and category are required' });
         }
 
-        await conn.query('UPDATE menus SET name = ?, price = ?, category = ? WHERE id = ?', [name, price, category, id]);
+        await conn.query(
+            'UPDATE menus SET name = ?, price = ?, category = ? WHERE id = ?',
+            [name, price, category, id]
+        );
         const [rows] = await conn.query('SELECT * FROM menus WHERE id = ?', [id]);
 
         if (!rows.length) {
@@ -513,7 +550,7 @@ app.put(['/menus/:id', '/api/menus/:id'], async (req, res) => {
 app.delete(['/menus/:id', '/api/menus/:id'], async (req, res) => {
     try {
         const id = Number(req.params.id);
-        const [result] = await conn.query('DELETE FROM menus WHERE id = ?', id);
+        const [result] = await conn.query('DELETE FROM menus WHERE id = ?', [id]);
 
         if (result.affectedRows === 0) {
             return res.status(404).json({ message: 'Menu not found' });
@@ -529,12 +566,13 @@ app.delete(['/menus/:id', '/api/menus/:id'], async (req, res) => {
     }
 });
 
-app.listen(port, async () => {                // เริ่มต้นเซิร์ฟเวอร์ที่พอร์ตที่กำหนด
-    await initMySQL();                     // เรียกใช้ฟังก์ชันการเชื่อมต่อฐานข้อมูล MySQL
-    await ensureOrdersTable();
-    await ensureQueueTable();
-    await ensureQueueConfigTable();
-    await ensureDailyQueueState();
-    await ensureMenusTable();             // สร้างตาราง menus ถ้ายังไม่มี
-    console.log('Http Server is run at port ' + port);  // แสดงข้อความยืนยันว่าเซิร์ฟเวอร์กำลังรัน
-})
+/* ------------------------------- startup ------------------------------- */
+
+// Local run: node index.js  (Vercel imports the exported app instead)
+if (require.main === module) {
+    app.listen(port, () => {
+        console.log('Http Server is run at port ' + port);
+    });
+}
+
+module.exports = app;
