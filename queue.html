@@ -120,7 +120,7 @@
 
         const renderQueue = async () => {
             try {
-                const response = await axios.get('http://localhost:8000/queue');
+                const response = await axios.get('/queue');
                 const queue = response.data || [];
                 const queueList = document.getElementById('queueList');
 
@@ -168,7 +168,7 @@
         };
 
         if (orderId) {
-            axios.get(`http://localhost:8000/orders/${orderId}`)
+            axios.get(`/orders/${orderId}`)
                 .then(response => {
                     const order = response.data || {};
                     if (order.status === 'Awaiting Payment') {
@@ -177,7 +177,7 @@
                         document.getElementById('phone').textContent = order.phone || '-';
                         return;
                     }
-                    axios.get('http://localhost:8000/queue')
+                    axios.get('/queue')
                         .then(queueResponse => {
                             const queueItem = (queueResponse.data || []).find(item => String(item.order_id) === String(orderId));
                             if (queueItem) {

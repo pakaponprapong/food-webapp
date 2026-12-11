@@ -330,7 +330,7 @@
 
         const fetchMenu = async () => {
             try {
-                const resp = await axios.get(`http://localhost:8000/menus?category=${category}`);
+                const resp = await axios.get(`/menus?category=${category}`);
                 menuItems = Array.isArray(resp.data) ? resp.data : [];
             } catch (err) {
                 console.error('Load menu error', err);
@@ -454,7 +454,7 @@
 
         const loadOrderForEdit = async (id) => {
             try {
-                const response = await axios.get(`http://localhost:8000/orders/${id}`);
+                const response = await axios.get(`/orders/${id}`);
                 const order = response.data;
                 document.getElementById('customerName').value = order.customerName || '';
                 document.getElementById('phone').value = order.phone || '';
@@ -509,10 +509,10 @@
 
             try {
                 if (mode === 'CREATE') {
-                    await axios.post('http://localhost:8000/orders', orderData);
+                    await axios.post('/orders', orderData);
                     alert('สั่งอาหารเรียบร้อยแล้ว');
                 } else {
-                    await axios.put(`http://localhost:8000/orders/${selectedId}`, orderData);
+                    await axios.put(`/orders/${selectedId}`, orderData);
                     alert('แก้ไขคำสั่งซื้อเรียบร้อยแล้ว');
                 }
                 localStorage.removeItem(cartStorageKey);
