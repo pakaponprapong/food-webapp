@@ -361,7 +361,7 @@
 		// POST /api/menus        -> {id,name,price,category}
 		// DELETE /api/menus/:id
 
-		const apiBase = 'http://localhost:8000/api/menus';
+		const apiBase = '/api/menus';
 		const tbody = document.querySelector('#menu-table tbody');
 		const normalizeCategoryValue = (value) => {
 			const raw = String(value ?? '').trim();

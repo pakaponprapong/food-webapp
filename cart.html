@@ -525,7 +525,7 @@
                     return;
                 }
                 try {
-                    const response = await axios.post('http://localhost:8000/orders', {
+                    const response = await axios.post('/orders', {
                         customerName,
                         phone,
                         items,

@@ -29,7 +29,7 @@ const parseItems = (itemsData) => {
 
 const loadData = async () => {
     try {
-        const response = await axios.get('http://localhost:8000/orders');
+        const response = await axios.get('/orders');
         const orderDOM = document.getElementById('order-list');
         const orders = response.data;
 
@@ -79,7 +79,7 @@ const loadData = async () => {
                 const id = event.target.dataset.id;
                 if (!confirm('ลบคำสั่งซื้อใช่หรือไม่?')) return;
                 try {
-                    await axios.delete(`http://localhost:8000/orders/${id}`);
+                    await axios.delete(`/orders/${id}`);
                     await loadData();
                 } catch (error) {
                     console.error('Delete error', error);
@@ -101,7 +101,7 @@ const loadData = async () => {
                         totalPrice: order.totalPrice,
                         status: 'Paid'
                     };
-                    await axios.put(`http://localhost:8000/orders/${id}`, updatedOrder);
+                    await axios.put(`/orders/${id}`, updatedOrder);
                     await loadData();
                 } catch (error) {
                     console.error('Payment confirm error', error);
@@ -123,7 +123,7 @@ const loadData = async () => {
                         totalPrice: order.totalPrice,
                         status: 'Completed'
                     };
-                    await axios.put(`http://localhost:8000/orders/${id}`, updatedOrder);
+                    await axios.put(`/orders/${id}`, updatedOrder);
                     await loadData();
                 } catch (error) {
                     console.error('Complete error', error);

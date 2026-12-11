@@ -1,12 +1,14 @@
 const express = require('express');
 const mysql = require('mysql2/promise');
 const cors = require('cors');
+const path = require('path');
 
 const app = express();
 const port = process.env.PORT || 8000; // used only when running locally
 
 app.use(express.json());
 app.use(cors());
+app.use(express.static(path.join(__dirname, 'public')));
 
 // NOTE (Vercel): HTML files and user.js must live in the /public folder.
 // Vercel serves /public from its CDN, so express.static is not needed.
